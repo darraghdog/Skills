@@ -67,6 +67,7 @@ class CodeExecutionWrapper:
         extra_body: dict = None,
         endpoint_type: EndpointType = None,
         reasoning_effort: str | None = None,
+        extra_code_execution_headers: str | list[str] | None = None,
     ):
         # Handle OpenAI-style dictionary prompts
         is_openai_format = not isinstance(prompt, str)
@@ -95,6 +96,7 @@ class CodeExecutionWrapper:
                 max_code_executions=max_code_executions,
                 extra_body=extra_body,
                 reasoning_effort=reasoning_effort,
+                extra_code_execution_headers=extra_code_execution_headers,
             )
 
         effective_max_code_executions = self.config.max_code_executions
@@ -178,7 +180,7 @@ class CodeExecutionWrapper:
                 # that the last code_begin is not closed to ensure that we are inside the code block
                 if output.endswith(code_end) and output.rfind(code_begin) > output.rfind(code_end, 0, -1):
                     code_execution_time_start, execution_dict, session_id = await self.execute_generated_code(
-                        prompt, code_begin, code_end, output, session_id
+                        prompt, code_begin, code_end, output, session_id, extra_code_execution_headers
                     )
                     remaining_code_executions = None
                     if self.config.add_remaining_code_executions:
@@ -231,11 +233,22 @@ class CodeExecutionWrapper:
             if session_id is not None and self.config.code_execution_language == "ipython":
                 await self.sandbox.delete_session(str(session_id))
 
-    async def execute_generated_code(self, input_prompt, code_begin, code_end, output, session_id):
+    def _combined_code_execution_header(self, extra_code_execution_headers: str | list[str] | None = None) -> str:
+        headers = list(self.config.code_execution_headers)
+        if extra_code_execution_headers:
+            if isinstance(extra_code_execution_headers, str):
+                headers.append(extra_code_execution_headers)
+            else:
+                headers.extend(extra_code_execution_headers)
+        return "\n".join(headers)
+
+    async def execute_generated_code(
+        self, input_prompt, code_begin, code_end, output, session_id, extra_code_execution_headers=None
+    ):
         code_execution_time_start = time.time()
-        header = "\n".join(self.config.code_execution_headers)
+        header = self._combined_code_execution_header(extra_code_execution_headers)
         code_block = extract_code_to_execute(output, code_begin, code_end)
-        extracted_code = f"{header}{code_block}"
+        extracted_code = f"{header}\n{code_block}" if header else code_block
         execution_dict, session_id = await self.sandbox.execute_code(
             generated_code=extracted_code,
             language=self.config.code_execution_language,
@@ -271,6 +284,7 @@ class CodeExecutionWrapper:
         extra_body: dict = None,
         endpoint_type: EndpointType = None,
         reasoning_effort: str | None = None,
+        extra_code_execution_headers: str | list[str] | None = None,
     ) -> list[dict]:
         """For any generation parameter you can specify a list of values that needs to match the number of prompts.
 
@@ -305,6 +319,7 @@ class CodeExecutionWrapper:
             "stream": stream,
             "extra_body": extra_body,
             "reasoning_effort": reasoning_effort,
+            "extra_code_execution_headers": extra_code_execution_headers,
         }
 
         request = {key: value for key, value in kwargs.items()}
@@ -339,6 +354,7 @@ class CodeExecutionWrapper:
         extra_body: dict = None,
         endpoint_type: EndpointType = None,
         reasoning_effort: str | None = None,
+        extra_code_execution_headers: str | list[str] | None = None,
     ):
         """
         Helper method, that implements streaming generation.
@@ -408,8 +424,10 @@ class CodeExecutionWrapper:
                 if current_output_segment.endswith(code_end) and current_output_segment.rfind(
                     code_begin
                 ) > current_output_segment.rfind(code_end, 0, -1):
+                    header = self._combined_code_execution_header(extra_code_execution_headers)
+                    code_block = extract_code_to_execute(current_output_segment, code_begin, code_end)
                     execution_dict, session_id = await self.sandbox.execute_code(
-                        generated_code=extract_code_to_execute(current_output_segment, code_begin, code_end),
+                        generated_code=f"{header}\n{code_block}" if header else code_block,
                         language=self.config.code_execution_language,
                         timeout=self.config.code_execution_timeout,
                         max_output_characters=self.config.max_code_output_characters,

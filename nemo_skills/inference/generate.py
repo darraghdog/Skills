@@ -154,6 +154,10 @@ class GenerationTaskConfig:
     total_code_executions_in_prompt: Any = None
     # When True, total_code_executions_in_prompt override model defaults
     override_max_code_executions: bool = False
+    # Optional input JSONL field containing code to prepend to every code execution for that row.
+    # Useful when each sample needs different preloaded helpers/input functions without putting
+    # that code directly into the rendered prompt.
+    code_execution_header_field: str | None = None
 
     # stop phrase for llms
     stop_phrase: str | None = None  # if None, will not add any extra stop phrase
@@ -799,6 +803,10 @@ class GenerationTask:
         if self.cfg.code_execution:
             if self.cfg.override_max_code_executions and self.cfg.total_code_executions_in_prompt is not None:
                 generation_params["max_code_executions"] = data_point["total_code_executions"]
+            if self.cfg.code_execution_header_field is not None:
+                dynamic_header = data_point.get(self.cfg.code_execution_header_field)
+                if dynamic_header:
+                    generation_params["extra_code_execution_headers"] = dynamic_header
 
         result = await self.generate_with_semaphore(**generation_params)
 
